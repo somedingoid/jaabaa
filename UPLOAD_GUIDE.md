@@ -1,11 +1,29 @@
-# Upload guide — v14.2 paired builds
+# v14.2 release and build guide
 
-1. Download the Android project ZIP and its SHA-256 file from the ChatGPT task response.
-2. Download the Windows runtime ZIP, its SHA-256 file and the Go launcher source.
-3. In this repository, choose **Add file → Upload files** and upload all five files into the repository root in one commit.
-4. Open **Actions**. The Android build is named **Build HONOR X6b APK v14.2**. The desktop build is named **Build Fisch External Assistant Windows x64 v14.2**.
-5. Open a completed successful run and download its artifact. The Android artifact contains the signed debug APK, checksum, package metadata and permission report. The Windows artifact contains the x64 EXE, checksum and release ZIP.
+## HONOR X6b APK — ready
 
-Do not install a Windows EXE or APK from a run that failed its tests or signature/package verification. The Android artifact is a debug-signed APK; Android may show the standard warning for apps installed outside the Play Store.
+The native Android project is already committed to this repository as ten integrity-checked source parts. The APK build succeeded:
 
-A successful CI build still does not substitute for installing the APK on a physical HONOR X6b and running the PC app on the target Windows machine.
+https://github.com/somedingoid/jaabaa/actions/runs/50021276621
+
+Open that run and download the artifact named `FischAssistant-HONOR-X6b-APK-v14.2`. It contains the debug-signed APK, SHA-256 file, Android package metadata, permission report, device profile and QA status.
+
+The APK is built for Android API 26+ with target API 34 and compile API 35. It is debug-signed, so Android may show its normal sideload/install warning. The package ID is `com.fischexternalassistant.mobile.debug`.
+
+## Windows x64 PC build
+
+The v14.2 EXE and release ZIP are supplied with the release package. The offline test suite passed 72/72 tests and the launcher was cross-compiled as Windows x64 PE32+.
+
+To reproduce the Windows build in GitHub Actions, upload these three files into the repository root:
+
+- `FischExternalAssistant_v14_2_Windows_Runtime_Source.zip`
+- `FischExternalAssistant_v14_2_Windows_Runtime_Source.zip.sha256.txt`
+- `FischExternalAssistant_v14_2_Launcher_Source.go`
+
+Then open Actions and run **Build Fisch External Assistant Windows x64 v14.2**, or push an update to one of those three paths. The workflow validates the source hash, runs tests and packaged preflight, then builds and uploads the Windows x64 executable.
+
+## Testing still needed on hardware
+
+A successful Android CI build does not prove behaviour on every HONOR X6b firmware/display setting. Install the APK on the actual handset and check launch, portrait layout, safe areas, document picker, import and long-session memory. Run the EXE on the target Windows PC and check startup, game-window capture, focus handoff and controller behaviour there.
+
+The Android companion is offline and observation-only; it cannot monitor or control Roblox live.
