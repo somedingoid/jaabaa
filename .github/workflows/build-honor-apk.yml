@@ -5,8 +5,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'FischAssistant_HONOR_X6b_Android_Project_v14_2.zip'
-      - 'FischAssistant_HONOR_X6b_Android_Project_v14_2.zip.sha256.txt'
+      - 'ANDROID_PROJECT_PART_COUNT.txt'
 
 permissions:
   contents: read
@@ -18,17 +17,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Verify Android project archive
+      - name: Reconstruct and verify HONOR X6b Android project
         shell: bash
         run: |
           set -euo pipefail
-          archive="FischAssistant_HONOR_X6b_Android_Project_v14_2.zip"
-          test -s "$archive"
-          expected="$(awk '{print tolower($1)}' "$archive.sha256.txt")"
-          actual="$(sha256sum "$archive" | awk '{print tolower($1)}')"
-          test "$expected" = "$actual" || { echo "Android project SHA-256 mismatch"; exit 1; }
+          expected_count="$(tr -d '[:space:]' < ANDROID_PROJECT_PART_COUNT.txt)"
+          mapfile -t parts < <(find android_project_archive -maxdepth 1 -type f -name 'part*.b64' -print | sort)
+          test "${#parts[@]}" -eq "$expected_count"
+          cat "${parts[@]}" | tr -d '\r\n' | base64 --decode > "$RUNNER_TEMP/android-project.zip"
+          expected_sha="$(awk '{print tolower($1)}' ANDROID_PROJECT_SHA256.txt)"
+          actual_sha="$(sha256sum "$RUNNER_TEMP/android-project.zip" | awk '{print tolower($1)}')"
+          test "$expected_sha" = "$actual_sha" || { echo "Android project SHA-256 mismatch"; exit 1; }
           mkdir -p "$RUNNER_TEMP/android-project"
-          unzip -q "$archive" -d "$RUNNER_TEMP/android-project"
+          unzip -q "$RUNNER_TEMP/android-project.zip" -d "$RUNNER_TEMP/android-project"
           test -f "$RUNNER_TEMP/android-project/FischAssistantAndroid/app/build.gradle.kts"
           echo "PROJECT_DIR=$RUNNER_TEMP/android-project/FischAssistantAndroid" >> "$GITHUB_ENV"
 
