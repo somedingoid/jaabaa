@@ -1,20 +1,31 @@
 # Fisch External Assistant v14.2
 
-Paired Windows desktop assistant and native Android observation companion, with the Android layout tuned for the HONOR X6b.
+This repository contains the paired-build pipeline for the v14.2 Windows desktop assistant and the native Android observation companion tuned to the HONOR X6b.
 
-## Build outputs
+## Upload the verified source packages
 
-GitHub Actions builds two separate artifacts:
+GitHub cannot build the APK or PC launcher until the source packages are present. Upload these files to the repository root in one commit (drag-and-drop via GitHub's Add file → Upload files is fine):
 
-- `FischExternalAssistant-Windows-x64-v14.2`: Windows x64 bootstrap EXE, runtime source ZIP and SHA-256 files.
-- `FischAssistant-HONOR-X6b-APK-v14.2`: installable debug APK, APK checksum and Android package metadata.
+| File | Purpose |
+|---|---|
+| `FischAssistant_HONOR_X6b_Android_Project_v14_2.zip` | Native Android project source |
+| `FischAssistant_HONOR_X6b_Android_Project_v14_2.zip.sha256.txt` | SHA-256 for Android source |
+| `FischExternalAssistant_v14_2_Windows_Runtime_Source.zip` | Current Windows runtime source |
+| `FischExternalAssistant_v14_2_Windows_Runtime_Source.zip.sha256.txt` | SHA-256 for Windows source |
+| `FischExternalAssistant_v14_2_Launcher_Source.go` | Windows GUI bootstrap source |
 
-The builds are sourced from the checked-in, SHA-256-pinned project bundle under `source_archive/`. The Android companion is offline and observation-only. It imports desktop Test Debug exports selected by the user; it does not capture Roblox's live screen or send gameplay input.
+The Android workflow starts when its project ZIP/checksum changes. It runs parser tests, JavaScript syntax checking, Android manifest/profile checks, builds the APK with JDK 17 / Android SDK 35 / Gradle 8.9, verifies its package ID and signature, checks the resulting permissions, and uploads an Actions artifact.
 
-## HONOR X6b profile
+The Windows workflow starts when its source ZIP/checksum/launcher changes. It compiles the Python sources, runs the offline regression suite, runs packaged preflight, cross-compiles an x64 Windows GUI EXE and uploads the EXE, checksum and release ZIP.
 
-The UI targets the nominal 720 × 1612, 6.56-inch, approximately 269-ppi panel. The PPI-derived logical estimate is 428.3 × 958.8 dp before system bars, cutouts, display zoom and font scaling. The UI uses a fluid viewport, safe-area padding, 48 CSS-pixel minimum touch controls and a canvas device-pixel-ratio cap of 2 instead of fixed screen coordinates.
+## HONOR X6b target
+
+The app is tuned around the published nominal display profile: 720 × 1612 pixels, 6.56 inches, approximately 269 ppi. The PPI-derived estimate is approximately 428.3 × 958.8 dp before system bars, display zoom, cutouts and font scaling. The interface uses fluid layout, safe-area padding, large touch targets and a canvas device-pixel-ratio cap instead of fixed screen coordinates.
+
+## What the Android companion does
+
+The Android app is a local/offline observation and Test Debug import companion. It imports files the user chooses from storage. It does not capture Roblox's live screen, read another app's private pixels, inject gameplay input, or run a background fishing macro. That would require separate, user-consented Android integrations and target-device testing.
 
 ## Verification boundary
 
-Actions verify Python tests, JavaScript/parser tests, Android APK integrity/signature metadata and the Windows x64 PE build. Those checks do not prove perfect live fishing, native PC input on every Windows setup, or physical installation/rendering on an HONOR X6b. Those require target-device testing.
+The local v14.2 checks include 72/72 desktop Python tests, 22 mobile parser assertions, JavaScript syntax checks, Android manifest validation, source archive integrity and a Windows x64 PE cross-compile. These are not proof of a perfect live session or physical-device compatibility. GitHub Actions and a real HONOR X6b/Windows PC smoke test are the next verification gates.
