@@ -1,0 +1,115 @@
+name: Build HONOR X6b Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'source_archive/**'
+      - 'SOURCE_BUNDLE_SHA256.txt'
+      - 'SOURCE_BUNDLE_PART_COUNT.txt'
+      - '.github/workflows/build-android.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Reconstruct and verify source bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_parts="$(tr -d '[:space:]' < SOURCE_BUNDLE_PART_COUNT.txt)"
+          mapfile -t parts < <(find source_archive -maxdepth 1 -type f -name 'part*.b64' -print | sort)
+          test "${#parts[@]}" -eq "$expected_parts"
+          cat "${parts[@]}" | tr -d '\r\n' | base64 --decode > "$RUNNER_TEMP/fisch-bundle.zip"
+          expected_sha="$(awk '{print tolower($1)}' SOURCE_BUNDLE_SHA256.txt)"
+          actual_sha="$(sha256sum "$RUNNER_TEMP/fisch-bundle.zip" | awk '{print tolower($1)}')"
+          test "$expected_sha" = "$actual_sha" || { echo "Project bundle SHA-256 mismatch"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/fisch-bundle"
+          unzip -q "$RUNNER_TEMP/fisch-bundle.zip" -d "$RUNNER_TEMP/fisch-bundle"
+          echo "BUNDLE_DIR=$RUNNER_TEMP/fisch-bundle" >> "$GITHUB_ENV"
+
+      - name: Extract Android project and verify its checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BUNDLE_DIR"
+          expected="$(awk '{print tolower($1)}' android/FischAssistant_HONOR_X6b_Android_Project_v14_2.zip.sha256.txt)"
+          actual="$(sha256sum android/FischAssistant_HONOR_X6b_Android_Project_v14_2.zip | awk '{print tolower($1)}')"
+          test "$expected" = "$actual"
+          mkdir -p "$RUNNER_TEMP/android-project"
+          unzip -q android/FischAssistant_HONOR_X6b_Android_Project_v14_2.zip -d "$RUNNER_TEMP/android-project"
+          echo "ANDROID_PROJECT=$RUNNER_TEMP/android-project/FischAssistantAndroid" >> "$GITHUB_ENV"
+
+      - name: Run Android parser and project checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$ANDROID_PROJECT"
+          node QA_mobile_node.js
+          node -e "const fs=require('fs'); const h=fs.readFileSync('app/src/main/assets/www/index.html','utf8'); const s=h.match(/<script>([\\s\\S]*?)<\\/script>/); if(!s) process.exit(2); fs.writeFileSync(process.env.RUNNER_TEMP+'/mobile-inline.js',s[1]);"
+          node --check "$RUNNER_TEMP/mobile-inline.js"
+          python3 - <<'PY'
+          import json, pathlib, xml.etree.ElementTree as ET
+          root=pathlib.Path('.')
+          json.loads((root/'app/src/main/assets/www/manifest.webmanifest').read_text()) if (root/'app/src/main/assets/www/manifest.webmanifest').exists() else None
+          ET.parse(root/'app/src/main/AndroidManifest.xml')
+          cfg=(root/'app/build.gradle.kts').read_text()
+          for required in ('minSdk = 26','targetSdk = 34','compileSdk = 35','versionName = "14.2"'):
+              assert required in cfg, required
+          print('Manifest, Gradle device profile and bundled web manifest checks passed.')
+          PY
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK platform and build tools
+        shell: bash
+        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+          cache-provider: basic
+
+      - name: Build APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$ANDROID_PROJECT"
+          gradle --no-daemon --stacktrace clean :app:assembleDebug
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          unzip -t "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee app/build/outputs/apk/debug/apk-badging.txt
+          grep -q "package: name='com.fischexternalassistant.mobile.debug'" app/build/outputs/apk/debug/apk-badging.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$APK" | tee app/build/outputs/apk/debug/apk-permissions.txt
+          if grep -E 'android.permission.(INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|SYSTEM_ALERT_WINDOW|BIND_ACCESSIBILITY_SERVICE|FOREGROUND_SERVICE_MEDIA_PROJECTION)' app/build/outputs/apk/debug/apk-permissions.txt; then
+            echo "Unexpected network, broad storage, overlay, accessibility or screen-capture permission."
+            exit 1
+          fi
+          sha256sum "$APK" > "$APK.sha256.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FischAssistant-HONOR-X6b-APK-v14.2
+          path: |
+            ${{ env.ANDROID_PROJECT }}/app/build/outputs/apk/debug/app-debug.apk
+            ${{ env.ANDROID_PROJECT }}/app/build/outputs/apk/debug/app-debug.apk.sha256.txt
+            ${{ env.ANDROID_PROJECT }}/app/build/outputs/apk/debug/apk-badging.txt
+            ${{ env.ANDROID_PROJECT }}/app/build/outputs/apk/debug/apk-permissions.txt
+            ${{ env.ANDROID_PROJECT }}/HONOR_X6B_DEVICE_PROFILE.md
+            ${{ env.ANDROID_PROJECT }}/QA_STATUS.md
+          if-no-files-found: error
+          retention-days: 30
