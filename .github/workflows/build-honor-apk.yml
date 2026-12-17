@@ -68,6 +68,7 @@ jobs:
         with:
           gradle-version: '8.9'
           cache-provider: basic
+          cache-disabled: true
 
       - name: Build, inspect and hash the APK
         shell: bash
