@@ -5,7 +5,8 @@ on:
   push:
     branches: [main]
     paths:
-      - ANDROID_PROJECT_PART_COUNT.txt
+      - 'FischAssistant_HONOR_X6b_Android_Project_v14_2.zip'
+      - 'FischAssistant_HONOR_X6b_Android_Project_v14_2.zip.sha256.txt'
 
 permissions:
   contents: read
@@ -17,23 +18,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Reconstruct and verify Android project archive
+      - name: Verify Android project archive
         shell: bash
         run: |
           set -euo pipefail
-          expected_count="$(tr -d '[:space:]' < ANDROID_PROJECT_PART_COUNT.txt)"
-          mapfile -t parts < <(find android_project_archive -maxdepth 1 -type f -name 'part*.b64' -print | sort)
-          test "${#parts[@]}" -eq "$expected_count"
-          cat "${parts[@]}" | tr -d '\r\n' | base64 --decode > "$RUNNER_TEMP/android-project.zip"
-          expected_sha="$(awk '{print tolower($1)}' ANDROID_PROJECT_SHA256.txt)"
-          actual_sha="$(sha256sum "$RUNNER_TEMP/android-project.zip" | awk '{print tolower($1)}')"
-          test "$expected_sha" = "$actual_sha" || { echo "Android project SHA-256 mismatch"; exit 1; }
-          mkdir -p "$RUNNER_TEMP/project"
-          unzip -q "$RUNNER_TEMP/android-project.zip" -d "$RUNNER_TEMP/project"
-          test -f "$RUNNER_TEMP/project/FischAssistantAndroid/app/build.gradle.kts"
-          echo "PROJECT_DIR=$RUNNER_TEMP/project/FischAssistantAndroid" >> "$GITHUB_ENV"
+          archive="FischAssistant_HONOR_X6b_Android_Project_v14_2.zip"
+          test -s "$archive"
+          expected="$(awk '{print tolower($1)}' "$archive.sha256.txt")"
+          actual="$(sha256sum "$archive" | awk '{print tolower($1)}')"
+          test "$expected" = "$actual" || { echo "Android project SHA-256 mismatch"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/android-project"
+          unzip -q "$archive" -d "$RUNNER_TEMP/android-project"
+          test -f "$RUNNER_TEMP/android-project/FischAssistantAndroid/app/build.gradle.kts"
+          echo "PROJECT_DIR=$RUNNER_TEMP/android-project/FischAssistantAndroid" >> "$GITHUB_ENV"
 
-      - name: Run parser, JS and Android project checks
+      - name: Run parser, JavaScript and Android manifest checks
         shell: bash
         run: |
           set -euo pipefail
@@ -51,7 +50,7 @@ jobs:
           manifest=(root/'app/src/main/AndroidManifest.xml').read_text()
           for forbidden in ('android.permission.INTERNET','READ_EXTERNAL_STORAGE','WRITE_EXTERNAL_STORAGE','MANAGE_EXTERNAL_STORAGE','SYSTEM_ALERT_WINDOW','BIND_ACCESSIBILITY_SERVICE','FOREGROUND_SERVICE_MEDIA_PROJECTION'):
               assert forbidden not in manifest, f'Unexpected permission: {forbidden}'
-          print('Android manifest, device profile and permission checks passed.')
+          print('Android manifest, API profile and permission checks passed.')
           PY
 
       - uses: actions/setup-java@v4
@@ -69,7 +68,7 @@ jobs:
           gradle-version: '8.9'
           cache-provider: basic
 
-      - name: Build APK
+      - name: Build, inspect and hash the APK
         shell: bash
         run: |
           set -euo pipefail
