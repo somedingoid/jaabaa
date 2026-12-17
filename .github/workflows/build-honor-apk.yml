@@ -1,0 +1,102 @@
+name: Build HONOR X6b APK v14.2
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ANDROID_PROJECT_PART_COUNT.txt
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Reconstruct and verify Android project archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_count="$(tr -d '[:space:]' < ANDROID_PROJECT_PART_COUNT.txt)"
+          mapfile -t parts < <(find android_project_archive -maxdepth 1 -type f -name 'part*.b64' -print | sort)
+          test "${#parts[@]}" -eq "$expected_count"
+          cat "${parts[@]}" | tr -d '\r\n' | base64 --decode > "$RUNNER_TEMP/android-project.zip"
+          expected_sha="$(awk '{print tolower($1)}' ANDROID_PROJECT_SHA256.txt)"
+          actual_sha="$(sha256sum "$RUNNER_TEMP/android-project.zip" | awk '{print tolower($1)}')"
+          test "$expected_sha" = "$actual_sha" || { echo "Android project SHA-256 mismatch"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/project"
+          unzip -q "$RUNNER_TEMP/android-project.zip" -d "$RUNNER_TEMP/project"
+          test -f "$RUNNER_TEMP/project/FischAssistantAndroid/app/build.gradle.kts"
+          echo "PROJECT_DIR=$RUNNER_TEMP/project/FischAssistantAndroid" >> "$GITHUB_ENV"
+
+      - name: Run parser, JS and Android project checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          node QA_mobile_node.js
+          node -e "const fs=require('fs'); const h=fs.readFileSync('app/src/main/assets/www/index.html','utf8'); const m=[...h.matchAll(/<script[^>]*>([\\s\\S]*?)<\\/script>/g)]; if(!m.length) process.exit(2); fs.writeFileSync(process.env.RUNNER_TEMP+'/mobile-inline.js',m.map(x=>x[1]).join('\n'));"
+          node --check "$RUNNER_TEMP/mobile-inline.js"
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          root=pathlib.Path('.')
+          ET.parse(root/'app/src/main/AndroidManifest.xml')
+          gradle=(root/'app/build.gradle.kts').read_text()
+          for token in ('compileSdk = 35','minSdk = 26','targetSdk = 34','versionCode = 142','versionName = "14.2"'):
+              assert token in gradle, f'Missing Android build setting: {token}'
+          manifest=(root/'app/src/main/AndroidManifest.xml').read_text()
+          for forbidden in ('android.permission.INTERNET','READ_EXTERNAL_STORAGE','WRITE_EXTERNAL_STORAGE','MANAGE_EXTERNAL_STORAGE','SYSTEM_ALERT_WINDOW','BIND_ACCESSIBILITY_SERVICE','FOREGROUND_SERVICE_MEDIA_PROJECTION'):
+              assert forbidden not in manifest, f'Unexpected permission: {forbidden}'
+          print('Android manifest, device profile and permission checks passed.')
+          PY
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK components
+        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+          cache-provider: basic
+
+      - name: Build APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          gradle --no-daemon --stacktrace clean :app:assembleDebug
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          unzip -t "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | tee app/build/outputs/apk/debug/apk-badging.txt
+          grep -q "package: name='com.fischexternalassistant.mobile.debug'" app/build/outputs/apk/debug/apk-badging.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" | tee app/build/outputs/apk/debug/apk-permissions.txt
+          if grep -E 'android.permission.(INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|SYSTEM_ALERT_WINDOW|BIND_ACCESSIBILITY_SERVICE|FOREGROUND_SERVICE_MEDIA_PROJECTION)' app/build/outputs/apk/debug/apk-permissions.txt; then
+            echo "Unexpected privileged/network permission in APK"
+            exit 1
+          fi
+          sha256sum "$apk" > "$apk.sha256.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FischAssistant-HONOR-X6b-APK-v14.2
+          path: |
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk.sha256.txt
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/apk-badging.txt
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/apk-permissions.txt
+            ${{ env.PROJECT_DIR }}/HONOR_X6B_DEVICE_PROFILE.md
+            ${{ env.PROJECT_DIR }}/QA_STATUS.md
+          if-no-files-found: error
+          retention-days: 30
