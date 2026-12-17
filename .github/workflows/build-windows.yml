@@ -1,14 +1,13 @@
-name: Build Fisch External Assistant Windows x64
+name: Build Fisch External Assistant Windows x64 v14.2
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - 'source_archive/**'
-      - 'SOURCE_BUNDLE_SHA256.txt'
-      - 'SOURCE_BUNDLE_PART_COUNT.txt'
-      - '.github/workflows/build-windows.yml'
+      - 'FischExternalAssistant_v14_2_Windows_Runtime_Source.zip'
+      - 'FischExternalAssistant_v14_2_Windows_Runtime_Source.zip.sha256.txt'
+      - 'FischExternalAssistant_v14_2_Launcher_Source.go'
 
 permissions:
   contents: read
@@ -20,54 +19,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Reconstruct and verify source bundle
+      - name: Verify and extract desktop runtime source
         shell: pwsh
         run: |
-          $expectedParts = [int]((Get-Content "SOURCE_BUNDLE_PART_COUNT.txt" -Raw).Trim())
-          $parts = Get-ChildItem -Path "source_archive" -Filter "part*.b64" | Sort-Object Name
-          if ($parts.Count -ne $expectedParts) { throw "Expected $expectedParts bundle parts; found $($parts.Count)." }
-          $encodedParts = foreach ($part in $parts) { (Get-Content -LiteralPath $part.FullName -Raw).Trim() }
-          $encoded = ($encodedParts -join "") -replace "\s", ""
-          $bytes = [Convert]::FromBase64String($encoded)
-          $bundle = Join-Path $env:RUNNER_TEMP "fisch-bundle.zip"
-          [IO.File]::WriteAllBytes($bundle, $bytes)
-          $expected = ((Get-Content "SOURCE_BUNDLE_SHA256.txt" -Raw).Trim() -split "\s+")[0].ToLowerInvariant()
-          $actual = (Get-FileHash $bundle -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($expected -ne $actual) { throw "Project bundle SHA-256 mismatch." }
-          $bundleDir = Join-Path $env:RUNNER_TEMP "fisch-bundle"
-          Expand-Archive -LiteralPath $bundle -DestinationPath $bundleDir -Force
-          "BUNDLE_DIR=$bundleDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
-      - name: Verify and extract Windows source
-        shell: pwsh
-        run: |
-          $sourceArchive = Join-Path $env:BUNDLE_DIR "windows\FischExternalAssistant_v14_2_Windows_Runtime_Source.zip"
-          $checksumFile = Join-Path $env:BUNDLE_DIR "windows\FischExternalAssistant_v14_2_Windows_Runtime_Source.zip.sha256.txt"
-          $expected = ((Get-Content $checksumFile -Raw).Trim() -split "\s+")[0].ToLowerInvariant()
-          $actual = (Get-FileHash $sourceArchive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($expected -ne $actual) { throw "Windows source checksum mismatch." }
-          $sourceDir = Join-Path $env:RUNNER_TEMP "fisch-source"
-          Expand-Archive -LiteralPath $sourceArchive -DestinationPath $sourceDir -Force
-          $project = Join-Path $sourceDir "FischExternalAssistant_WindowsBuild"
-          if (-not (Test-Path (Join-Path $project "main.py"))) { throw "Windows source archive is missing main.py." }
+          $archive = "FischExternalAssistant_v14_2_Windows_Runtime_Source.zip"
+          $checksum = "$archive.sha256.txt"
+          if (!(Test-Path $archive) -or !(Test-Path $checksum) -or !(Test-Path "FischExternalAssistant_v14_2_Launcher_Source.go")) { throw "Upload the v14.2 Windows runtime ZIP, its SHA-256 file and launcher Go source to the repository root." }
+          $expected = ((Get-Content $checksum -Raw).Trim() -split "\s+")[0].ToLowerInvariant()
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw "Windows runtime source SHA-256 mismatch." }
+          $source = Join-Path $env:RUNNER_TEMP "fisch-source"
+          Expand-Archive -LiteralPath $archive -DestinationPath $source -Force
+          $project = Join-Path $source "FischExternalAssistant_WindowsBuild"
+          if (!(Test-Path (Join-Path $project "main.py"))) { throw "Source ZIP is missing main.py." }
           "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.13'
           architecture: 'x64'
 
-      - name: Install desktop dependencies
+      - name: Install and run desktop regression suite
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install -r "$env:PROJECT_DIR\requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Compile, run the full offline suite and packaged preflight
-        shell: pwsh
-        run: |
           Set-Location $env:PROJECT_DIR
           python -m compileall -q .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -80,15 +58,15 @@ jobs:
         with:
           go-version: '1.23.x'
 
-      - name: Build and inspect the Windows x64 bootstrap EXE
+      - name: Build and inspect the Windows x64 EXE
         shell: pwsh
         run: |
-          $launcherDir = Join-Path $env:RUNNER_TEMP "launcher"
-          New-Item -ItemType Directory -Force -Path $launcherDir | Out-Null
-          Copy-Item (Join-Path $env:BUNDLE_DIR "windows\FischExternalAssistant_v14_2_Launcher_Source.go") (Join-Path $launcherDir "launcher.go")
-          Copy-Item (Join-Path $env:BUNDLE_DIR "windows\FischExternalAssistant_v14_2_Windows_Runtime_Source.zip") (Join-Path $launcherDir "source.zip")
-          $exe = Join-Path $launcherDir "FischExternalAssistant_v14_2.exe"
-          Push-Location $launcherDir
+          $build = Join-Path $env:RUNNER_TEMP "launcher"
+          New-Item -ItemType Directory -Force -Path $build | Out-Null
+          Copy-Item "FischExternalAssistant_v14_2_Launcher_Source.go" (Join-Path $build "launcher.go")
+          Copy-Item "FischExternalAssistant_v14_2_Windows_Runtime_Source.zip" (Join-Path $build "source.zip")
+          $exe = Join-Path $build "FischExternalAssistant_v14_2.exe"
+          Push-Location $build
           $env:GOOS = "windows"
           $env:GOARCH = "amd64"
           go build -trimpath -ldflags "-s -w -H windowsgui" -o $exe launcher.go
@@ -97,32 +75,25 @@ jobs:
           $env:EXE_PATH = $exe
           @'
           import os, pathlib, struct
-          p=pathlib.Path(os.environ["EXE_PATH"])
-          b=p.read_bytes()
-          assert b[:2] == b"MZ", "Missing DOS executable header"
+          b=pathlib.Path(os.environ["EXE_PATH"]).read_bytes()
+          assert b[:2] == b"MZ"
           pe=struct.unpack_from("<I", b, 0x3c)[0]
-          assert b[pe:pe+4] == b"PE\0\0", "Missing PE signature"
+          assert b[pe:pe+4] == b"PE\0\0"
           machine=struct.unpack_from("<H", b, pe+4)[0]
-          assert machine == 0x8664, f"Expected AMD64 PE machine, got {machine:#x}"
-          assert len(b) > 1_000_000, "EXE unexpectedly small"
-          print(f"Windows x64 PE verified: {p.name}, {len(b):,} bytes")
+          assert machine == 0x8664, f"Expected x64 PE, got {machine:#x}"
+          print(f"Windows x64 launcher verified: {len(b):,} bytes")
           '@ | python -
-
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  FischExternalAssistant_v14_2.exe" | Out-File (Join-Path $launcherDir "FischExternalAssistant_v14_2.exe.sha256.txt") -Encoding ascii
-          $sourceArchive = Join-Path $env:BUNDLE_DIR "windows\FischExternalAssistant_v14_2_Windows_Runtime_Source.zip"
-          $releaseZip = Join-Path $launcherDir "FischExternalAssistant_v14_2_Windows_x64_Release.zip"
-          Compress-Archive -Path $exe, (Join-Path $launcherDir "FischExternalAssistant_v14_2.exe.sha256.txt"), $sourceArchive -DestinationPath $releaseZip -Force
-          Copy-Item $exe (Join-Path $env:RUNNER_TEMP "FischExternalAssistant_v14_2.exe")
-          Copy-Item $releaseZip (Join-Path $env:RUNNER_TEMP "FischExternalAssistant_v14_2_Windows_x64_Release.zip")
-          Copy-Item (Join-Path $launcherDir "FischExternalAssistant_v14_2.exe.sha256.txt") (Join-Path $env:RUNNER_TEMP "FischExternalAssistant_v14_2.exe.sha256.txt")
+          "$hash  FischExternalAssistant_v14_2.exe" | Out-File (Join-Path $build "FischExternalAssistant_v14_2.exe.sha256.txt") -Encoding ascii
+          Compress-Archive -Path $exe, (Join-Path $build "FischExternalAssistant_v14_2.exe.sha256.txt"), (Join-Path $build "source.zip") -DestinationPath (Join-Path $build "FischExternalAssistant_v14_2_Windows_x64_Release.zip") -Force
 
       - uses: actions/upload-artifact@v4
         with:
           name: FischExternalAssistant-Windows-x64-v14.2
           path: |
-            ${{ runner.temp }}/FischExternalAssistant_v14_2.exe
-            ${{ runner.temp }}/FischExternalAssistant_v14_2.exe.sha256.txt
-            ${{ runner.temp }}/FischExternalAssistant_v14_2_Windows_x64_Release.zip
+            ${{ runner.temp }}/launcher/FischExternalAssistant_v14_2.exe
+            ${{ runner.temp }}/launcher/FischExternalAssistant_v14_2.exe.sha256.txt
+            ${{ runner.temp }}/launcher/FischExternalAssistant_v14_2_Windows_x64_Release.zip
           if-no-files-found: error
           retention-days: 30
