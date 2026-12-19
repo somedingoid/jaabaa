@@ -22,7 +22,7 @@ jobs:
         shell: pwsh
         run: |
           $parts = Get-ChildItem -Path "release_source" -Filter "part*.b64" | Sort-Object Name
-          if ($parts.Count -ne 23) { throw "Expected 23 verified source parts; found $($parts.Count)." }
+          if ($parts.Count -ne 54) { throw "Expected 54 verified source parts; found $($parts.Count)." }
           $encodedParts = foreach ($part in $parts) { (Get-Content -LiteralPath $part.FullName -Raw).Trim() }
           $encoded = ($encodedParts -join "") -replace "\s", ""
           $bytes = [Convert]::FromBase64String($encoded)
