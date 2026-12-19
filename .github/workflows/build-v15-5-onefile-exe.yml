@@ -1,0 +1,129 @@
+name: Build Fisch External Assistant v15.5 — one-file Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - build/fisch-v15-5-onefile-exe
+    paths:
+      - 'BUILD_V15_5_EXE_READY.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Reconstruct and verify the direct runtime source
+        shell: pwsh
+        run: |
+          $parts = Get-ChildItem -Path "release_source" -Filter "part*.b64" | Sort-Object Name
+          if ($parts.Count -ne 6) { throw "Expected 6 source parts; found $($parts.Count)." }
+          $encodedParts = foreach ($part in $parts) { (Get-Content -LiteralPath $part.FullName -Raw).Trim() }
+          $encoded = ($encodedParts -join "") -replace "\s", ""
+          $bytes = [Convert]::FromBase64String($encoded)
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\FischExternalAssistant_v15_5_Windows_Build_Source.zip", $bytes)
+
+          $expected = ((Get-Content "BUILD_V15_5_EXE_READY.txt" -Raw).Trim() -split "\s+")[0].ToLowerInvariant()
+          $actual = (Get-FileHash "$env:RUNNER_TEMP\FischExternalAssistant_v15_5_Windows_Build_Source.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw "Source SHA-256 mismatch. Expected $expected, got $actual." }
+
+          $sourceRoot = Join-Path $env:RUNNER_TEMP "fisch-source"
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\FischExternalAssistant_v15_5_Windows_Build_Source.zip" -DestinationPath $sourceRoot -Force
+          $project = Join-Path $sourceRoot "v15_6_onefile_source"
+          foreach ($required in @("main.py", "vision.py", "controller.py", "detector_atlas.py", "config.json", "rod_profiles.json", "requirements.txt", "fisch_assistant.ico", "assets\themes\vista_dark_blue.json", "tests\fixtures\human_time_3.jpg")) {
+            if (!(Test-Path (Join-Path $project $required))) { throw "Missing source resource: $required" }
+          }
+          "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: 'x64'
+
+      - name: Install dependencies and verify source
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install -r "$env:PROJECT_DIR\requirements.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install "pyinstaller>=6.14,<7"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location $env:PROJECT_DIR
+          python -m compileall -q .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python main.py --packaged-smoke-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build one-file, no-installer Windows GUI executable
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          $args = @(
+            "-m", "PyInstaller",
+            "--clean", "--noconfirm", "--onefile", "--windowed",
+            "--name", "FischExternalAssistant_v15_5",
+            "--icon", "fisch_assistant.ico",
+            "--add-data", "config.json;.",
+            "--add-data", "rod_profiles.json;.",
+            "--add-data", "README.md;.",
+            "--add-data", "fisch_assistant.ico;.",
+            "--add-data", "assets;assets",
+            "--add-data", "detector_atlas.py;.",
+            "--add-data", "tests\fixtures;tests\fixtures",
+            "--collect-all", "customtkinter",
+            "--collect-all", "cv2",
+            "--collect-all", "sklearn",
+            "--collect-all", "soundcard",
+            "--collect-all", "pynput",
+            "--collect-all", "mss",
+            "--hidden-import", "pynput.keyboard._win32",
+            "--hidden-import", "pynput.mouse._win32",
+            "--hidden-import", "pynput._util.win32",
+            "--hidden-import", "soundcard.mediafoundation",
+            "main.py"
+          )
+          python @args
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Join-Path $env:PROJECT_DIR "dist\FischExternalAssistant_v15_5.exe"
+          if (!(Test-Path $exe)) { throw "PyInstaller did not produce the expected EXE." }
+          if ((Get-Item $exe).Length -lt 50000000) { throw "The one-file executable is unexpectedly small." }
+
+      - name: Smoke-test the frozen EXE without opening Fisch or sending input
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:PROJECT_DIR "dist\FischExternalAssistant_v15_5.exe"
+          $process = Start-Process -FilePath $exe -ArgumentList "--packaged-smoke-test" -Wait -PassThru -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) { throw "Frozen EXE smoke test failed with exit code $($process.ExitCode)." }
+          $log = Join-Path $env:LOCALAPPDATA "FischExternalAssistant\packaged_smoke_test.log"
+          if (!(Test-Path $log)) { throw "Frozen EXE smoke test did not write its diagnostic log." }
+          Get-Content $log
+          if ((Get-Content $log -Raw) -notmatch "PASS") { throw "Frozen EXE smoke log does not contain PASS." }
+
+      - name: Hash executable and create portable release ZIP
+        shell: pwsh
+        run: |
+          $dist = Join-Path $env:PROJECT_DIR "dist"
+          $exe = Join-Path $dist "FischExternalAssistant_v15_5.exe"
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  FischExternalAssistant_v15_5.exe" | Out-File (Join-Path $dist "FischExternalAssistant_v15_5.exe.sha256.txt") -Encoding ascii
+          Copy-Item (Join-Path $env:LOCALAPPDATA "FischExternalAssistant\packaged_smoke_test.log") $dist
+          Compress-Archive -Path $exe, (Join-Path $dist "FischExternalAssistant_v15_5.exe.sha256.txt"), (Join-Path $dist "packaged_smoke_test.log") -DestinationPath (Join-Path $dist "FischExternalAssistant_v15_5_OneFile_Release.zip") -Force
+          Get-Item $exe | Format-List FullName,Length
+          Write-Output "SHA256=$hash"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FischExternalAssistant-v15.5-Windows-x64-OneFile
+          path: |
+            ${{ env.PROJECT_DIR }}/dist/FischExternalAssistant_v15_5.exe
+            ${{ env.PROJECT_DIR }}/dist/FischExternalAssistant_v15_5.exe.sha256.txt
+            ${{ env.PROJECT_DIR }}/dist/FischExternalAssistant_v15_5_OneFile_Release.zip
+            ${{ env.PROJECT_DIR }}/dist/packaged_smoke_test.log
+          if-no-files-found: error
+          retention-days: 30
