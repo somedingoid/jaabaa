@@ -22,7 +22,7 @@ jobs:
         shell: pwsh
         run: |
           $parts = Get-ChildItem -Path "release_source" -Filter "part*.b64" | Sort-Object Name
-          if ($parts.Count -ne 90) { throw "Expected 90 verified source parts; found $($parts.Count)." }
+          if ($parts.Count -ne 42) { throw "Expected 42 verified source parts; found $($parts.Count)." }
           $encodedParts = foreach ($part in $parts) { (Get-Content -LiteralPath $part.FullName -Raw).Trim() }
           $encoded = ($encodedParts -join "") -replace "\s", ""
           $bytes = [Convert]::FromBase64String($encoded)
@@ -64,7 +64,7 @@ jobs:
         shell: pwsh
         run: |
           Set-Location $env:PROJECT_DIR
-          $args = @(
+          $pyArgs = @(
             "-m", "PyInstaller",
             "--clean", "--noconfirm", "--onefile", "--windowed",
             "--name", "FischExternalAssistant_v15_5",
@@ -88,7 +88,7 @@ jobs:
             "--hidden-import", "soundcard.mediafoundation",
             "main.py"
           )
-          python @args
+          python @pyArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Join-Path $env:PROJECT_DIR "dist\FischExternalAssistant_v15_5.exe"
           if (!(Test-Path $exe)) { throw "PyInstaller did not produce the expected EXE." }
